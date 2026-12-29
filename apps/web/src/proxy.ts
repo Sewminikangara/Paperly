@@ -1,0 +1,30 @@
+import { type NextRequest, NextResponse } from 'next/server';
+
+/** Adds a per-request Content-Security-Policy. Access control lives in the API, not here. */
+export function proxy(request: NextRequest) {
+  const nonce = btoa(crypto.randomUUID());
+  const isDev = process.env.NODE_ENV === 'development';
+  const storageOrigin = process.env.STORAGE_PUBLIC_ORIGIN ?? '';
+  const policy = [
+    `default-src 'self'`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
+    `style-src 'self' 'unsafe-inline'`,
+    `img-src 'self' data:`,
+    `font-src 'self'`,
+    `connect-src 'self'${isDev ? ' ws:' : ''}`,
+    `frame-src 'self' ${storageOrigin}`.trim(),
+    `object-src 'none'`,
+    `base-uri 'self'`,
+    `form-action 'self'`,
+    `frame-ancestors 'none'`,
+  ].join('; ');
+
+  const headers = new Headers(request.headers);
+  headers.set('x-nonce', nonce);
+  headers.set('content-security-policy', policy);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set('content-security-policy', policy);
+  return response;
+}
+
+export const config = { matcher: '/((?!api/|_next/static|_next/image|icon.svg).*)' };

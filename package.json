@@ -1,0 +1,50 @@
+{
+  "name": "paperly",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @paperly/shared && npm run build -w @paperly/api && concurrently -k -n shared,api,web -c gray,blue,green \"npm run dev -w @paperly/shared\" \"npm run dev -w @paperly/api\" \"npm run dev -w @paperly/web\"",
+    "build": "npm run build -w @paperly/shared && npm run build -w @paperly/api && npm run build -w @paperly/web",
+    "build:shared": "npm run build -w @paperly/shared",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.json",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "npm run test:unit --workspaces --if-present",
+    "test:integration": "npm run test:integration -w @paperly/api",
+    "test:e2e": "npm run build:shared && npm run build -w @paperly/api && playwright test",
+    "db:migrate": "npm run db -w @paperly/api -- up",
+    "db:rollback": "npm run db -w @paperly/api -- down",
+    "db:status": "npm run db -w @paperly/api -- status",
+    "db:check": "npm run db -w @paperly/api -- check",
+    "admin:create": "npm run admin:create -w @paperly/api --",
+    "maintenance": "npm run maintenance -w @paperly/api",
+    "openapi:export": "npm run openapi:export -w @paperly/api",
+    "secrets:check": "node scripts/check-secrets.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@eslint/js": "10.0.1",
+    "@next/eslint-plugin-next": "16.5.3",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "concurrently": "10.1.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
+  }
+}

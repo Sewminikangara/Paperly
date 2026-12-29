@@ -1,0 +1,70 @@
+# Development only.
+#   docker compose up -d                  PostgreSQL, Redis and a mail inbox for `npm run dev`
+#   docker compose --profile app up       the same plus migrations, API and web in containers
+name: paperly
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: paperly
+      POSTGRES_PASSWORD: paperly-dev-only
+      POSTGRES_DB: paperly
+    ports: ['127.0.0.1:5433:5432']
+    volumes: ['postgres-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U paperly']
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    command:
+      ['redis-server', '--save', '', '--maxmemory', '64mb', '--maxmemory-policy', 'volatile-ttl']
+    ports: ['127.0.0.1:6380:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 10
+
+  mail:
+    image: axllent/mailpit:v1.27
+    ports: ['127.0.0.1:1025:1025', '127.0.0.1:8025:8025']
+
+  migrate:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile }
+    command: ['node', 'dist/cli/db.js', 'up']
+    environment: &database
+      DATABASE_URL: postgres://paperly:paperly-dev-only@postgres:5432/paperly
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile }
+    environment:
+      <<: *database
+      NODE_ENV: test # Production mode requires HTTPS, a malware scanner and real SMTP.
+      WEB_ORIGIN: http://localhost:3000
+      REDIS_URL: redis://redis:6379
+      SMTP_URL: smtp://mail:1025
+      STORAGE_LOCAL_DIR: /data/storage
+      STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:?set STORAGE_SIGNING_SECRET in .env (openssl rand -hex 32)}
+    volumes: ['paper-files:/data/storage']
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/web.Dockerfile }
+    environment:
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+    ports: ['127.0.0.1:3000:3000']
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  postgres-data:
+  paper-files:

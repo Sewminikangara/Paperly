@@ -1,0 +1,87 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_call:
+
+permissions: { contents: read }
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run build:shared
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - run: npm run secrets:check
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: paperly, POSTGRES_PASSWORD: ci-only, POSTGRES_DB: paperly_test }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U paperly" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+    env:
+      TEST_DATABASE_URL: postgres://paperly:ci-only@127.0.0.1:5432/paperly_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      E2E_DATABASE_URL: postgres://paperly:ci-only@127.0.0.1:5432/paperly_e2e
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run build
+        env: { API_INTERNAL_URL: 'http://127.0.0.1:4100' }
+      - name: API contract file is current
+        run: npm run openapi:export && git diff --exit-code docs/openapi.json
+      - name: Migrations apply, match the entities, roll back and apply again
+        env: { DATABASE_URL: 'postgres://paperly:ci-only@127.0.0.1:5432/paperly_test' }
+        run: npm run db:migrate && npm run db:check && npm run db:rollback && npm run db:migrate
+      - run: npm run test:integration
+      - run: PGPASSWORD=ci-only createdb -h 127.0.0.1 -U paperly paperly_e2e
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with: { name: playwright-report, path: playwright-report }
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc }
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Scan history for secrets
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f infrastructure/docker/api.Dockerfile -t paperly-api .
+      - run: docker build -f infrastructure/docker/web.Dockerfile -t paperly-web .
+      - name: Containers start and pass their health checks
+        run: STORAGE_SIGNING_SECRET=$(openssl rand -hex 32) docker compose --profile app up -d --wait --wait-timeout 180
+      - if: failure()
+        run: docker compose --profile app logs

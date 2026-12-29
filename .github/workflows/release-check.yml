@@ -1,0 +1,8 @@
+# Validates that a revision could be released. It never deploys: no target has been chosen yet.
+# docs/DEPLOYMENT_GUIDE.md describes the steps a deployment job must add.
+name: Release check
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
